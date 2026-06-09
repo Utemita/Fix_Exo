@@ -1,768 +1,552 @@
 """
-Diagrama Esquematico Formal de Eslabones - Exoesqueleto de Dedo
-================================================================
-Genera un diagrama de diseno tipo TESIS con:
-  - Fondo blanco, eslabones como lineas gruesas negras
-  - Sub-mecanismos coloreados: A (5B#1), B (4B#1), C (5B#2), D (4B#2)
-  - Articulaciones fijas con simbolo triangulo + hatching
-  - Angulos iniciales con arcos
-  - Todos los eslabones etiquetados L1-L10
-  - Distancias de bancada, falanges, parametros de soporte
-  - Leva (CAM) en articulacion IFD
+Diagrama de eslabones tipo INGENIERIA del exoesqueleto de dedo indice.
+Estilo identico al ReporteCinematicaExoPavel (diagrama_mecanismo.py original).
 
-Estilo: Diagrama topologico plano (desplegado), NO posicion espacial.
+VERSION con parametros optimizados + LEVA (CAM):
+  - Usa los 19 parametros optimizados (exo_19_dip_variable.py)
+  - Se elimina el 4B#3 (Lpc, Lac, Lpd) -> reemplazado por LEVA en IFD
+  - theta_aux_fd = c0 + c1*delta_pip + c2*delta_pip^2
+
+El diagrama reproduce las posiciones CINEMATICAS usando la misma
+resolucion del modelo en un angulo de referencia donde el mecanismo
+es geometricamente valido (th2 ~ 10 deg).
+
+Estilo de dibujo (identico al original):
+  - Lineas negras / gris oscuro para todos los eslabones.
+  - Espesor grueso = cuerpos rigidos (falanges, marco).
+  - Espesor medio = eslabones de los mecanismos.
+  - Lineas a trazos = distancias virtuales / bancadas flotantes (d2).
+  - Circulos blancos vacios = articulaciones de revolucion.
+  - Triangulos achurados = apoyos fijos (ground).
+  - Arcos con flechas = angulos.
+  - Etiquetas con nombre de parametro y valor numerico.
+  - Mecanismos distribuidos sobre el dedo (dorsal=arriba).
+  - Las falanges forman la linea inferior (palmar=abajo).
+
 Salida: diagrams/diagrama_eslabones_formal.png
 """
 import numpy as np
 import matplotlib
-matplotlib.use('Agg')
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import (Arc, FancyArrowPatch, Polygon, Circle,
-                                FancyBboxPatch, PathPatch)
-from matplotlib.path import Path
+from matplotlib.patches import (Circle, Polygon, Arc)
 from matplotlib.lines import Line2D
-import matplotlib.patheffects as pe
 
-# ============================================================================
-# PARAMETROS OPTIMIZADOS (mm)
-# ============================================================================
-B1 = 50.83       # Bancada1
-B2 = 62.94       # Bancada2 = d
-L1 = 46.64
-L2 = 67.40
-L3 = 108.86
-L4 = 84.22
-L5 = 53.41
-L6 = 109.19
-L7 = 69.78
-L8 = 66.59
-L9 = 54.49       # L9 = c2 (referencia al Link10 en el modelo)
-L10 = 54.49
-hsp = 56.79
-dsp = 11.42
-Fp = 49.0
-Fm = 26.0
-Fd = 24.0
-gear_ratio = 2.93
-theta_aux_fm_deg = 75.57
-c0_deg = 29.26
-c1_coeff = 0.0203
-c2_coeff = -0.00122
+# ===================== PARAMETROS OPTIMIZADOS (mm/grados) =====================
+Bancada1 = 50.83; Bancada2 = 62.94
+Link1 = 46.64; Link2 = 67.40; Link3 = 108.86; Link4 = 84.22; Link5 = 53.41
+Link6 = 109.19; Link7 = 69.78; Link8 = 66.59
+Link10 = 54.49   # c2 = balancin del 4B#2
+hsp = 56.79; dsp = 11.42
+fp = 49.0; fm = 26.0; fd = 24.0
+THETAauxfm = 75.57
+reng = 2.93
+Theta_offset_rad = -1.37999
+theta14B_rad = np.pi / 2.0
 
-# ============================================================================
-# COLORES DE SUB-MECANISMOS
-# ============================================================================
-COLOR_A = '#D32F2F'    # Rojo - Mecanismo A (5B#1)
-COLOR_B = '#E65100'    # Naranja - Mecanismo B (4B#1)
-COLOR_C = '#F9A825'    # Amarillo/Dorado - Mecanismo C (5B#2)
-COLOR_D = '#2E7D32'    # Verde oscuro - Mecanismo D (4B#2)
-COLOR_PHAL = '#424242' # Gris oscuro - Falanges
-COLOR_CAM = '#6A1B9A'  # Purpura - Leva
-ALPHA_OVERLAY = 0.12   # Transparencia overlay de color
+# Acoplamiento polinomial DIP (CAM/leva)
+coeff_fd_0_deg = 29.26
+coeff_fd_1 = 0.0203
+coeff_fd_2 = -0.00122
 
-# ============================================================================
-# GEOMETRIA DEL DIAGRAMA ESQUEMATICO (posiciones desplegadas para claridad)
-# ============================================================================
-# El diagrama muestra la topologia desplegada en un plano, NO la posicion real.
-# Se usa una disposicion que permite ver claramente cada eslabon y conexion.
+# Longitudes derivadas
+c_val = np.sqrt(hsp**2 + dsp**2)      # ~57.93 mm
+d2_val = c_val                          # bancada del 5B#2
 
-# Escala de dibujo
-S = 1.0  # Factor de escala
+# ===================== CINEMATICA (en mm) =====================
+# Usamos las mismas ecuaciones que el modelo pero en mm
+# Buscamos un angulo de referencia donde TODA la cadena resuelve
 
-# --- Puntos fijos (bancada/tierra) ---
-# O1: Pivote fijo del motor/engranaje (origen del 5B#1)
-O1 = np.array([0.0, 0.0])
+FP = fp; FM = fm; FD = fd  # en mm aqui
 
-# O2: Segundo pivote fijo de bancada (separado por B1)
-O2 = np.array([B1, 0.0])
+def sol_5_barras(r1, r2, r3, r4, r5, theta1, theta2):
+    den = r4*np.cos(theta2) - r1*np.cos(theta1) + 2*r3
+    if abs(den) < 1e-6:
+        return None
+    e = (r1*np.sin(theta1) - r4*np.sin(theta2)) / den
+    f = (2*(r1*r3*np.cos(theta1) + r3*r4*np.cos(theta2))
+         - r1**2 + r2**2 + r4**2 - r5**2) / (2*den)
+    d_ = e**2 + 1
+    g = 2*(e*f - e*r1*np.cos(theta1) + e*r3 - r1*np.sin(theta1))
+    h = (f**2 - 2*f*(r1*np.cos(theta1) - r3)
+         - 2*r1*r3*np.cos(theta1) + r1**2 + r3**2 - r2**2)
+    disc = g**2 - 4*d_*h
+    if disc < 0:
+        return None
+    py = (-g + np.sqrt(disc)) / (2*d_)
+    px = e*py + f
+    return px, py
 
-# --- Angulos iniciales esquematicos (para visualizacion clara) ---
-theta1_init = 55.0   # Angulo inicial de L1 respecto horizontal
-theta4_init = 30.0   # Angulo inicial de L4 respecto horizontal
 
-# --- Nodos del Mecanismo A (5B#1): L1, L2, L3, L4 ---
-# Link1 sale de O1 (motor)
-A_end = O1 + L1 * np.array([np.cos(np.deg2rad(theta1_init)),
-                             np.sin(np.deg2rad(theta1_init))])
+def solve_four_bar(a, b, c, d, theta2, theta1):
+    k1 = a*np.cos(theta2) + d*np.cos(theta1)
+    k2 = a*np.sin(theta2) + d*np.sin(theta1)
+    k3 = k1**2 + k2**2 + c**2 - b**2
+    A1 = -2*k1*c - k3
+    B1 = 4*k2*c
+    C1 = 2*k1*c - k3
+    disc = B1**2 - 4*A1*C1
+    if disc < 0:
+        return None
+    return 2*np.arctan((-B1 - np.sqrt(disc)) / (2*A1))
 
-# Link4 sale de O1 (engranaje, mismo pivote)
-D_end = O1 + L4 * np.array([np.cos(np.deg2rad(theta4_init)),
-                             np.sin(np.deg2rad(theta4_init))])
 
-# Punto P (interseccion de L2 y L3, salida del 5B#1)
-# Para el diagrama, colocamos P en una posicion que muestre bien la topologia
-# P esta conectado a A_end por L2 y a O2 por L3
-# Usamos una posicion esquematica clara
-theta_P = 62.0  # Angulo de P respecto O2
-P = O2 + L3 * 0.85 * np.array([np.cos(np.deg2rad(theta_P)),
-                                 np.sin(np.deg2rad(theta_P))])
+def compute_all_points(THETA2_deg):
+    """
+    Calcula todas las posiciones de articulaciones del mecanismo.
+    Coordenadas en mm. Devuelve dict o None si no hay solucion.
+    """
+    th2 = np.deg2rad(THETA2_deg)
+    th1 = th2 / reng + Theta_offset_rad
+    pts = {}
 
-# --- Soporte Proximal: hsp, dsp ---
-# El soporte va sobre la falange proximal
-# SP1: punto de soporte sobre Fp (a distancia dsp del inicio)
-# SP2: punto de soporte sobre Fp (altura hsp)
+    r3 = Bancada1 / 2.0
 
-# --- Punto de conexion sobre Falange Proximal ---
-# La falange proximal se extiende desde la articulacion MCF
-# En este diagrama desplegado, la colocamos horizontalmente a la derecha
+    # Marco fijo (bancada)
+    A = np.array([-r3, 0.0])      # Pivote fijo izquierdo (engranaje -> L4)
+    B = np.array([r3, 0.0])       # Pivote fijo derecho (motor -> L1)
+    MCF = np.array([-r3, -Bancada2])  # Articulacion MCF (base falange)
+    pts['A'] = A; pts['B'] = B; pts['MCF'] = MCF
 
-# MCF (articulacion metacarpofalangica) - donde se conecta la falange al soporte
-MCF = np.array([B1 + 30, -25])
+    # --- 5B#1 ---
+    M4 = A + Link4*np.array([np.cos(th1), np.sin(th1)])
+    J2 = B + Link1*np.array([np.cos(th2), np.sin(th2)])
+    pts['M4'] = M4; pts['J2'] = J2
 
-# Falange Proximal (Fp) - se extiende hacia la derecha
-Fp_angle = -5.0  # Ligeramente inclinada
-IFP = MCF + Fp * np.array([np.cos(np.deg2rad(Fp_angle)),
-                            np.sin(np.deg2rad(Fp_angle))])
+    res = sol_5_barras(Link4, Link3, r3, Link1, Link2, th1, th2)
+    if res is None:
+        return None
+    pxP, pyP = res
+    P = np.array([pxP, pyP])
+    pts['P'] = P
 
-# --- Mecanismo B (4B#1): L5 conecta mecanismo al soporte sobre Fp ---
-# Punto de soporte S (sobre la falange proximal, a distancia dsp)
-S_prox = MCF + dsp * np.array([np.cos(np.deg2rad(Fp_angle)),
-                                np.sin(np.deg2rad(Fp_angle))])
-# Punto dorsal del soporte (altura hsp)
-S_dorsal = S_prox + hsp * np.array([-np.sin(np.deg2rad(Fp_angle)),
-                                     np.cos(np.deg2rad(Fp_angle))])
+    # --- 4B#1 ---
+    theta4 = solve_four_bar(Link4, Link5, c_val, Bancada2, th1, theta14B_rad)
+    if theta4 is None:
+        return None
 
-# L5 conecta D_end con S_dorsal (el poste del soporte)
-# En el diagrama esquematico, mostramos esta conexion
+    TH4 = np.rad2deg(theta4)
+    if TH4 < 0:
+        TH4 += 360
+    theta4 = np.deg2rad(TH4)
+    thfp = np.deg2rad(TH4 + np.rad2deg(np.arctan2(hsp, dsp)))
+    IFP = MCF + fp*np.array([np.cos(thfp), np.sin(thfp)])
+    S1 = MCF + c_val*np.array([np.cos(theta4), np.sin(theta4)])
 
-# --- Articulacion IFP (PIP) - conexion con 5B#2 y 4B#2 ---
-# Falange Medial (Fm) - se extiende desde IFP
-Fm_angle = 15.0  # Angulo relativo
-IFD = IFP + Fm * np.array([np.cos(np.deg2rad(Fm_angle)),
-                            np.sin(np.deg2rad(Fm_angle))])
+    thps2 = thfp - np.arctan2(hsp, fp - dsp)
+    rs2 = np.sqrt(hsp**2 + (fp - dsp)**2)
+    S2 = MCF + rs2*np.array([np.cos(thps2), np.sin(thps2)])
 
-# --- Mecanismo C (5B#2): L6, L7 ---
-# Conecta el punto P del 5B#1 con la articulacion IFP/IFD
-# Q: punto intermedio del 5B#2
-Q = np.array([(P[0] + IFP[0]) / 2 + 15,
-              (P[1] + IFP[1]) / 2 + 20])
+    pts['IFP'] = IFP; pts['S1'] = S1; pts['S2'] = S2; pts['thfp'] = thfp
 
-# --- Mecanismo D (4B#2): L8, L10 ---
-# Conecta sobre la falange proximal/medial
-R = IFP + np.array([10, 25])  # Punto del 4B#2
+    # --- 5B#2 ---
+    throll = np.arctan2(M4[1] - S1[1], M4[0] - S1[0])
+    th1m2 = np.arctan2(S2[1] - S1[1], S2[0] - S1[0]) - throll
+    th2m2 = np.arctan2(P[1] - M4[1], P[0] - M4[0]) - throll
 
-# --- Falange Distal ---
-Fd_angle = 30.0
-TIP = IFD + Fd * np.array([np.cos(np.deg2rad(Fd_angle)),
-                            np.sin(np.deg2rad(Fd_angle))])
+    r1m2 = fp - 2*dsp
+    r2m2 = Link7
+    r3m2 = Link5 / 2.0
+    r4m2 = Link3
+    r5m2 = Link6
 
-# ============================================================================
-# REDISENAR LA GEOMETRIA PARA CLARIDAD TOPOLOGICA MAXIMA
-# ============================================================================
-# Rehacer con un layout mas limpio tipo diagrama de mecanismos de Shigley/Norton
+    res2 = sol_5_barras(r1m2, r2m2, r3m2, r4m2, r5m2, th1m2, th2m2)
+    if res2 is None:
+        return None
+    px_local, py_local = res2
+    mag = np.hypot(px_local, py_local)
+    theta_loc = np.arctan2(py_local, px_local)
+    AUX = (S1 + M4) / 2.0
+    P2 = mag*np.array([np.cos(theta_loc + throll), np.sin(theta_loc + throll)]) + AUX
+    pts['P2'] = P2
 
-# Layout principal: todo desplegado de izquierda a derecha
-# La bancada (tierra) esta en la parte inferior-izquierda
-# El mecanismo se extiende hacia arriba y la derecha
-# Las falanges van en la parte inferior como una cadena
+    # --- 4B#2 ---
+    th14B2 = np.arctan2(S2[1] - IFP[1], S2[0] - IFP[0])
+    a24 = np.rad2deg(np.arctan2(P2[1] - S2[1], P2[0] - S2[0]))
+    if a24 < 0:
+        a24 += 360
+    th24B2 = np.deg2rad(a24)
+    th4am2 = solve_four_bar(Link7, Link8, Link10, d2_val, th24B2, th14B2)
+    if th4am2 is None:
+        return None
+    TH4am2 = np.rad2deg(th4am2)
+    if TH4am2 < 0:
+        TH4am2 += 360
+    P3 = IFP + Link10*np.array([np.cos(np.deg2rad(TH4am2)), np.sin(np.deg2rad(TH4am2))])
+    thfm = np.deg2rad(TH4am2 + THETAauxfm)
+    IFD = IFP + fm*np.array([np.cos(thfm), np.sin(thfm)])
+    pts['P3'] = P3; pts['IFD'] = IFD; pts['thfm'] = thfm
 
-# Nuevas posiciones optimizadas para el diagrama
-O1 = np.array([0.0, 0.0])          # Pivote fijo 1 (motor)
-O2 = np.array([B1, 0.0])           # Pivote fijo 2
+    # --- Falange distal (LEVA) ---
+    delta_pip = thfm - thfp
+    theta_aux_fd = np.deg2rad(coeff_fd_0_deg) + coeff_fd_1*delta_pip + coeff_fd_2*delta_pip**2
+    thfd = thfm + theta_aux_fd
+    TIP = IFD + fd*np.array([np.cos(thfd), np.sin(thfd)])
+    pts['TIP'] = TIP; pts['thfd'] = thfd
 
-# L1 sale de O1 hacia arriba-derecha
-th1 = np.deg2rad(60)
-J_A = O1 + L1 * np.array([np.cos(th1), np.sin(th1)])
+    return pts
 
-# L4 sale de O1 con angulo diferente (engranaje)
-th4 = np.deg2rad(25)
-J_D = O1 + L4 * np.array([np.cos(th4), np.sin(th4)])
 
-# P: nodo de conexion del 5B#1 (extremo de L2 desde J_A, extremo de L3 desde O2)
-# Posicion esquematica que muestra la topologia
-th_p = np.deg2rad(55)
-P = O2 + L3 * 0.75 * np.array([np.cos(th_p), np.sin(th_p)])
+# Buscar un angulo de referencia valido
+pts = None
+for th2_test in np.arange(8, 20, 0.5):
+    pts = compute_all_points(th2_test)
+    if pts is not None:
+        THETA2_REF = th2_test
+        break
 
-# Soporte proximal: punto fijo sobre la falange
-# La falange proximal va horizontal, debajo del mecanismo
-MCF = np.array([20, -50])
-fp_dir = np.array([1.0, 0.0])  # Horizontal
-IFP = MCF + Fp * fp_dir
+if pts is None:
+    print("ADVERTENCIA: No se encontro angulo de referencia cinematico.")
+    print("Generando diagrama con posiciones esquematicas aproximadas...")
+    # Generar posiciones esquematicas basadas en la topologia
+    r3 = Bancada1 / 2.0
+    pts = {}
+    pts['A'] = np.array([-r3, 0.0])
+    pts['B'] = np.array([r3, 0.0])
+    pts['MCF'] = np.array([-r3, -Bancada2])
+    # L4 desde A, angulo 60 deg
+    pts['M4'] = pts['A'] + Link4*np.array([np.cos(np.deg2rad(60)), np.sin(np.deg2rad(60))])
+    # L1 desde B, angulo 70 deg
+    pts['J2'] = pts['B'] + Link1*np.array([np.cos(np.deg2rad(70)), np.sin(np.deg2rad(70))])
+    # P entre J2+L2 y M4+L3
+    pts['P'] = (pts['J2'] + pts['M4']) / 2 + np.array([0, 60])
+    # S1 desde MCF
+    pts['S1'] = pts['MCF'] + c_val*np.array([np.cos(np.deg2rad(30)), np.sin(np.deg2rad(30))])
+    # IFP desde MCF
+    pts['IFP'] = pts['MCF'] + fp*np.array([np.cos(np.deg2rad(20)), np.sin(np.deg2rad(20))])
+    # S2
+    pts['S2'] = pts['IFP'] + np.array([-5, 20])
+    # P2
+    pts['P2'] = (pts['P'] + pts['S2']) / 2 + np.array([20, 10])
+    # P3
+    pts['P3'] = pts['IFP'] + Link10*np.array([np.cos(np.deg2rad(80)), np.sin(np.deg2rad(80))])
+    # IFD
+    pts['IFD'] = pts['IFP'] + fm*np.array([np.cos(np.deg2rad(50)), np.sin(np.deg2rad(50))])
+    # TIP
+    pts['TIP'] = pts['IFD'] + fd*np.array([np.cos(np.deg2rad(60)), np.sin(np.deg2rad(60))])
+    THETA2_REF = -1
+else:
+    print(f"Posicion de referencia: THETA2 = {THETA2_REF:.1f} deg")
 
-# Soporte sobre Fp
-S_base = MCF + dsp * fp_dir   # Punto base del poste en la falange
-S_top = S_base + np.array([0, hsp])  # Tope del poste (altura hsp)
 
-# Falange medial desde IFP
-fm_dir = np.array([np.cos(np.deg2rad(20)), np.sin(np.deg2rad(20))])
-IFD = IFP + Fm * fm_dir
+# ===================== FUNCIONES DE DIBUJO (identicas al original) =====================
+def draw_link(ax, p1, p2, lw=2.0, ls='-', color='k', zorder=3):
+    ax.plot([p1[0], p2[0]], [p1[1], p2[1]], ls=ls, color=color,
+            lw=lw, zorder=zorder, solid_capstyle='round')
 
-# Falange distal desde IFD
-fd_dir = np.array([np.cos(np.deg2rad(35)), np.sin(np.deg2rad(35))])
-TIP = IFD + Fd * fd_dir
 
-# Puntos del 5B#2
-# Link6 va de P hacia un nodo Q intermedio, Link7 va de Q a la zona IFP
-Q = np.array([(P[0] + IFP[0])/2 + 5, (P[1] + IFP[1])/2 + 15])
+def draw_joint(ax, pos, radius=1.8, color='k', zorder=8):
+    circ = Circle(pos, radius, facecolor='white', edgecolor=color,
+                  lw=1.5, zorder=zorder)
+    ax.add_patch(circ)
 
-# Punto del 4B#2
-# L8 y L10 conectan entre la zona de IFP y la falange medial (controlan Fm)
-R = IFP + np.array([5, 20])
 
-# ============================================================================
-# AHORA: LAYOUT FINAL OPTIMIZADO
-# ============================================================================
-# Filosofia: Diagrama tipo "flat linkage" de tesis.
-# - La bancada (tierra) se muestra como una linea horizontal con triangulos
-# - Los eslabones se dibujan desplegados mostrando la cadena cinematica
-# - Las falanges se muestran como una cadena separada debajo
-# - Las conexiones entre mecanismo y falanges se muestran claramente
+def draw_ground(ax, pos, angle_deg=0, size=6.0, color='k', zorder=7):
+    ang = np.deg2rad(angle_deg)
+    base_dir = np.array([np.cos(ang), np.sin(ang)])
+    perp = np.array([-np.sin(ang), np.cos(ang)])
+    v0 = pos
+    v1 = pos - size*base_dir + size*0.5*perp
+    v2 = pos - size*base_dir - size*0.5*perp
+    tri = Polygon([v0, v1, v2], closed=True, facecolor='none',
+                  edgecolor=color, lw=1.5, zorder=zorder)
+    ax.add_patch(tri)
+    for i in range(4):
+        t = (i + 0.5) / 4.0
+        pt_on_base = v2 + t*(v1 - v2)
+        hatch_end = pt_on_base - 2.5*base_dir
+        ax.plot([pt_on_base[0], hatch_end[0]], [pt_on_base[1], hatch_end[1]],
+                '-', color=color, lw=0.8, zorder=zorder - 1)
 
-fig, ax = plt.subplots(figsize=(18, 13))
-ax.set_aspect('equal')
+
+def draw_angle_arc(ax, center, angle_start_deg, angle_end_deg, radius=8.0,
+                   label='', color='k', fontsize=7.5, label_offset=1.2):
+    arc = Arc(center, 2*radius, 2*radius, angle=0,
+              theta1=angle_start_deg, theta2=angle_end_deg,
+              color=color, lw=1.0, zorder=5)
+    ax.add_patch(arc)
+    mid_ang = np.deg2rad((angle_start_deg + angle_end_deg) / 2.0)
+    label_pos = center + (radius + label_offset*3)*np.array([np.cos(mid_ang), np.sin(mid_ang)])
+    if label:
+        ax.annotate(label, label_pos, fontsize=fontsize, ha='center', va='center',
+                    color=color, zorder=6)
+
+
+def label_link(ax, p1, p2, text, offset=(0, 2.5), fontsize=7.5, color='k', ha='center'):
+    mid = (p1 + p2) / 2.0 + np.array(offset)
+    ax.text(mid[0], mid[1], text, fontsize=fontsize, ha=ha, va='center',
+            color=color, zorder=10,
+            bbox=dict(boxstyle='round,pad=0.15', fc='white', ec='none', alpha=0.85))
+
+
+def label_point(ax, pos, text, dx=2.0, dy=2.0, fontsize=7.5, color='k',
+                ha='left', va='bottom', bold=False):
+    weight = 'bold' if bold else 'normal'
+    ax.annotate(text, (pos[0] + dx, pos[1] + dy), fontsize=fontsize,
+                color=color, ha=ha, va=va, fontweight=weight, zorder=10)
+
+
+# ===================== GENERAR DIAGRAMA =====================
+P = pts  # dict de posiciones
+
+fig, ax = plt.subplots(figsize=(20, 12))
 ax.set_facecolor('white')
 
-# ============================================================================
-# LAYOUT DEFINITIVO - Tipo diagrama de mecanismos plano
-# ============================================================================
-# Posiciones recalculadas para maxima claridad
+BLK = '#000000'
+DRK = '#333333'
+GRY = '#555555'
+LGR = '#777777'
+ORG = '#cc6600'
+CAM_COLOR = '#6A1B9A'
 
-# Tierra/bancada
-G1 = np.array([0.0, 0.0])       # Pivote fijo 1 (entrada motor)
-G2 = np.array([B1, 0.0])        # Pivote fijo 2 (r3 en el modelo)
+# ---- FALANGES (cuerpos rigidos) ----
+draw_link(ax, P['MCF'], P['IFP'], lw=6, color=DRK)
+draw_link(ax, P['IFP'], P['IFD'], lw=6, color=DRK)
+draw_link(ax, P['IFD'], P['TIP'], lw=6, color=DRK)
 
-# Angulos iniciales (esquematicos, para visualizacion)
-th1_i = 65.0   # theta_1 inicial
-th4_i = 30.0   # theta_4 inicial (via engranaje)
+label_link(ax, P['MCF'], P['IFP'], 'Fp = %g mm' % fp, offset=(0, -5), color=DRK, fontsize=8)
+label_link(ax, P['IFP'], P['IFD'], 'Fm = %g mm' % fm, offset=(0, -5), color=DRK, fontsize=8)
+label_link(ax, P['IFD'], P['TIP'], 'Fd = %g mm' % fd, offset=(0, -5), color=DRK, fontsize=8)
 
-# --- MECANISMO A (5B#1): G1->L1->A, G2->L3->P, A->L2->P, G1->L4->D ---
-# Nodo A (extremo de L1)
-A = G1 + L1 * np.array([np.cos(np.deg2rad(th1_i)), np.sin(np.deg2rad(th1_i))])
+# ---- MARCO FIJO / BANCADA ----
+draw_link(ax, P['A'], P['B'], lw=3.5, color=BLK)
+draw_link(ax, P['A'], P['MCF'], lw=3.5, color=BLK)
 
-# Nodo D (extremo de L4, acoplado por engranaje)
-D = G1 + L4 * np.array([np.cos(np.deg2rad(th4_i)), np.sin(np.deg2rad(th4_i))])
+label_link(ax, P['A'], P['B'], 'B1 = 2r3 = %.2f mm' % Bancada1, offset=(0, 3), color=BLK, fontsize=8)
+label_link(ax, P['A'], P['MCF'], 'B2 = d = %.2f mm' % Bancada2, offset=(-6, 0), color=BLK, fontsize=8)
 
-# Nodo P (interseccion: L2 desde A, L3 desde G2)
-# Posicion esquematica elegida para que se vea bien
-th_p_from_g2 = 52.0
-P = G2 + L3 * 0.68 * np.array([np.cos(np.deg2rad(th_p_from_g2)),
-                                 np.sin(np.deg2rad(th_p_from_g2))])
+draw_ground(ax, P['A'], angle_deg=90, size=5.5)
+draw_ground(ax, P['B'], angle_deg=90, size=5.5)
+draw_ground(ax, P['MCF'], angle_deg=180, size=5.5)
 
-# --- FALANGES (cadena inferior) ---
-# Posicionamos las falanges en la parte inferior del diagrama
-F_start = np.array([30.0, -65.0])   # Inicio falange proximal
-fp_dir = np.array([1.0, -0.05])
-fp_dir = fp_dir / np.linalg.norm(fp_dir)
-F_IFP = F_start + Fp * fp_dir       # Articulacion IFP (PIP)
+# Motor y engranaje
+ax.add_patch(Circle(P['B'], 5.0, fill=False, ec=BLK, lw=1.2, ls='--', zorder=2))
+ax.add_patch(Circle(P['A'], 2.5, fill=False, ec=BLK, lw=1.2, ls='--', zorder=2))
+ax.annotate('Motor\n(reng=%.2f)' % reng, (P['B'][0] + 7, P['B'][1] + 7),
+            fontsize=8, color=BLK, ha='left', va='bottom',
+            bbox=dict(boxstyle='round,pad=0.2', fc='white', ec=BLK, lw=0.8))
 
-fm_dir = np.array([1.0, 0.1])
-fm_dir = fm_dir / np.linalg.norm(fm_dir)
-F_IFD = F_IFP + Fm * fm_dir         # Articulacion IFD (DIP)
+# ---- 5B#1 ----
+draw_link(ax, P['A'], P['M4'], lw=2.0, color=BLK)
+draw_link(ax, P['M4'], P['P'], lw=2.0, color=BLK)
+draw_link(ax, P['B'], P['J2'], lw=2.0, color=BLK)
+draw_link(ax, P['J2'], P['P'], lw=2.0, color=BLK)
 
-fd_dir = np.array([1.0, 0.2])
-fd_dir = fd_dir / np.linalg.norm(fd_dir)
-F_TIP = F_IFD + Fd * fd_dir         # Punta del dedo
+label_link(ax, P['A'], P['M4'], 'L4 = %.2f' % Link4, offset=(-3, 2), fontsize=7.5)
+label_link(ax, P['M4'], P['P'], 'L3 = %.2f' % Link3, offset=(0, 2.5), fontsize=7.5)
+label_link(ax, P['B'], P['J2'], 'L1 = %.2f' % Link1, offset=(3, 1), fontsize=7.5)
+label_link(ax, P['J2'], P['P'], 'L2 = %.2f' % Link2, offset=(2, 2), fontsize=7.5)
 
-# --- SOPORTE PROXIMAL ---
-# El poste del soporte: sobre la falange a distancia dsp, altura hsp
-S_base = F_start + dsp * fp_dir
-S_top = S_base + hsp * np.array([0, 1])  # Vertical hacia arriba
+# ---- 4B#1 (soporte falange proximal) ----
+draw_link(ax, P['M4'], P['S1'], lw=2.0, color=BLK)
+draw_link(ax, P['MCF'], P['S1'], lw=2.0, color=BLK)
 
-# --- MECANISMO B (4B#1): D->L5->S_top ---
-# Link5 conecta el nodo D del 5B#1 con el soporte sobre la falange
+label_link(ax, P['M4'], P['S1'], 'L5 = %.2f' % Link5, offset=(2, 2), fontsize=7.5)
+label_link(ax, P['MCF'], P['S1'], 'c = %.1f' % c_val, offset=(-3, -2), fontsize=7.5)
 
-# --- MECANISMO C (5B#2): P->L6->Q, y L7 ---
-# El segundo 5-barras conecta la salida del primero con la zona IFP
-# Q: nodo intermedio
-Q = np.array([(P[0] + F_IFP[0])/2, (P[1] + F_IFP[1])/2 + 20])
+draw_link(ax, P['S1'], P['S2'], lw=1.5, ls='--', color=GRY)
+label_link(ax, P['S1'], P['S2'], 'fp-2dsp = %.1f' % (fp - 2*dsp),
+           offset=(0, 3), fontsize=7, color=GRY)
 
-# --- MECANISMO D (4B#2): L8, L10 ---
-# Conecta la zona IFP con la falange medial
-R = F_IFP + np.array([8, 28])
+# ---- 5B#2 ----
+draw_link(ax, P['S2'], P['P2'], lw=2.0, color=BLK)
+draw_link(ax, P['P'], P['P2'], lw=2.0, color=BLK)
 
-# ============================================================================
-# FUNCIONES DE DIBUJO
-# ============================================================================
+label_link(ax, P['S2'], P['P2'], 'L7 = %.2f' % Link7, offset=(2, 2.5), fontsize=7.5)
+label_link(ax, P['P'], P['P2'], 'L6 = %.2f' % Link6, offset=(0, 3), fontsize=7.5)
 
-def draw_ground_symbol(ax, pos, size=8, angle=0, n_lines=5):
-    """Dibuja simbolo de tierra (triangulo + lineas de hatching)."""
-    s = size
-    # Triangulo
-    dx = s * np.cos(np.deg2rad(angle))
-    dy = s * np.sin(np.deg2rad(angle))
-    # Vertices del triangulo (apunta hacia arriba por defecto)
-    perp = np.array([-np.sin(np.deg2rad(angle)), np.cos(np.deg2rad(angle))])
-    base_center = pos - s * 0.8 * perp
-    v1 = pos
-    v2 = base_center + s * 0.6 * np.array([np.cos(np.deg2rad(angle)),
-                                             np.sin(np.deg2rad(angle))])
-    v3 = base_center - s * 0.6 * np.array([np.cos(np.deg2rad(angle)),
-                                             np.sin(np.deg2rad(angle))])
-    tri = Polygon([v1, v2, v3], closed=True, facecolor='none',
-                  edgecolor='black', lw=1.5, zorder=8)
-    ax.add_patch(tri)
-    # Lineas de hatching debajo del triangulo
-    hatch_start = base_center - s * 0.7 * np.array([np.cos(np.deg2rad(angle)),
-                                                     np.sin(np.deg2rad(angle))])
-    hatch_end = base_center + s * 0.7 * np.array([np.cos(np.deg2rad(angle)),
-                                                    np.sin(np.deg2rad(angle))])
-    hatch_offset = -s * 0.3 * perp
-    # Linea base
-    b1 = base_center - s * 0.65 * np.array([np.cos(np.deg2rad(angle)),
-                                              np.sin(np.deg2rad(angle))])
-    b2 = base_center + s * 0.65 * np.array([np.cos(np.deg2rad(angle)),
-                                              np.sin(np.deg2rad(angle))])
-    ax.plot([b1[0], b2[0]], [b1[1], b2[1]], 'k-', lw=1.5, zorder=7)
-    # Hatching lines
-    for i in range(n_lines):
-        frac = i / (n_lines - 1)
-        pt = b1 + frac * (b2 - b1)
-        pt_end = pt + hatch_offset
-        ax.plot([pt[0], pt_end[0]], [pt[1], pt_end[1]], 'k-', lw=0.8, zorder=7)
+# ---- 4B#2 (driver medial) ----
+draw_link(ax, P['P2'], P['P3'], lw=2.0, color=BLK)
+draw_link(ax, P['IFP'], P['P3'], lw=2.5, color=BLK)  # L10=c2 es SOLIDO (balancin)
+draw_link(ax, P['IFP'], P['S2'], lw=1.5, ls='--', color=GRY)
 
+label_link(ax, P['P2'], P['P3'], 'L8 = %.2f' % Link8, offset=(2, 2.5), fontsize=7.5)
+label_link(ax, P['IFP'], P['P3'], 'c2 = %.2f\n(balancin)' % Link10, offset=(2, 2), fontsize=7.5)
+d2_actual = np.linalg.norm(P['IFP'] - P['S2'])
+label_link(ax, P['IFP'], P['S2'], 'd2 = %.1f (bancada)' % d2_actual,
+           offset=(0, -2.5), fontsize=7, color=GRY)
 
-def draw_joint(ax, pos, radius=2.5, fixed=False):
-    """Dibuja articulacion de revolucion (circulo)."""
-    circ = Circle(pos, radius, facecolor='white', edgecolor='black',
-                  lw=1.8, zorder=12)
-    ax.add_patch(circ)
-    if fixed:
-        draw_ground_symbol(ax, pos, size=9, angle=90)
-
-
-def draw_link(ax, p1, p2, lw=3.5, color='black', zorder=6, linestyle='-'):
-    """Dibuja un eslabon como linea gruesa."""
-    ax.plot([p1[0], p2[0]], [p1[1], p2[1]], linestyle=linestyle,
-            color=color, lw=lw, solid_capstyle='round', zorder=zorder)
-
-
-def draw_angle_arc(ax, center, radius, theta1_deg, theta2_deg, color='black',
-                   lw=1.2, label='', label_offset=5):
-    """Dibuja un arco indicando angulo."""
-    arc = Arc(center, 2*radius, 2*radius, angle=0,
-              theta1=theta1_deg, theta2=theta2_deg,
-              color=color, lw=lw, zorder=9)
-    ax.add_patch(arc)
-    # Flecha al final del arco
-    th_end = np.deg2rad(theta2_deg)
-    ax.annotate('', xy=(center[0] + radius*np.cos(th_end),
-                        center[1] + radius*np.sin(th_end)),
-                xytext=(center[0] + radius*np.cos(th_end - 0.1),
-                        center[1] + radius*np.sin(th_end - 0.1)),
-                arrowprops=dict(arrowstyle='->', color=color, lw=lw))
-    # Etiqueta
-    if label:
-        th_mid = np.deg2rad((theta1_deg + theta2_deg) / 2)
-        lx = center[0] + (radius + label_offset) * np.cos(th_mid)
-        ly = center[1] + (radius + label_offset) * np.sin(th_mid)
-        ax.text(lx, ly, label, fontsize=8, color=color, ha='center',
-                va='center', fontstyle='italic')
-
-
-def draw_color_overlay(ax, points, color, alpha=ALPHA_OVERLAY):
-    """Dibuja un overlay de color sobre un grupo de eslabones."""
-    poly = Polygon(points, closed=True, facecolor=color, edgecolor='none',
-                   alpha=alpha, zorder=1)
-    ax.add_patch(poly)
-
-
-# ============================================================================
-# DIBUJAR DIAGRAMA
-# ============================================================================
-
-# --- Bancada (linea de tierra) ---
-# Linea de bancada entre G1 y G2
-ax.plot([G1[0] - 10, G2[0] + 10], [G1[1], G2[1]], 'k-', lw=2, zorder=3)
-# Hatching debajo de la bancada
-for x in np.linspace(G1[0] - 8, G2[0] + 8, 12):
-    ax.plot([x, x - 3], [0, -5], 'k-', lw=0.7, zorder=3)
-
-# --- OVERLAY DE COLOR: Mecanismo A (5B#1) ---
-pts_A = [G1, A, P, G2, D, G1]
-draw_color_overlay(ax, pts_A, COLOR_A, alpha=0.08)
-
-# --- OVERLAY DE COLOR: Mecanismo B (4B#1) ---
-pts_B = [D, S_top, S_base, G1]
-draw_color_overlay(ax, pts_B, COLOR_B, alpha=0.08)
-
-# --- OVERLAY DE COLOR: Mecanismo C (5B#2) ---
-pts_C = [P, Q, F_IFP + np.array([0, 10]), F_IFP]
-draw_color_overlay(ax, pts_C, COLOR_C, alpha=0.08)
-
-# --- OVERLAY DE COLOR: Mecanismo D (4B#2) ---
-pts_D = [F_IFP, R, F_IFD + np.array([0, 15]), F_IFD]
-draw_color_overlay(ax, pts_D, COLOR_D, alpha=0.08)
-
-# ============================================================================
-# ESLABONES - Lineas gruesas negras
-# ============================================================================
-
-# --- Mecanismo A (5B#1) ---
-draw_link(ax, G1, A)                    # L1 (manivela motor)
-draw_link(ax, A, P)                     # L2 (biela)
-draw_link(ax, G2, P)                    # L3 (acoplador)
-draw_link(ax, G1, D)                    # L4 (engranaje)
-
-# --- Mecanismo B (4B#1) ---
-draw_link(ax, D, S_top)                 # L5 (poste soporte)
-
-# --- Soporte proximal (poste vertical) ---
-draw_link(ax, S_base, S_top, lw=2.5, color='#555555')  # Poste hsp
-
-# --- Mecanismo C (5B#2) ---
-draw_link(ax, P, Q)                     # L6
-draw_link(ax, Q, F_IFP + np.array([0, 10]))  # L7
-
-# --- Mecanismo D (4B#2) ---
-draw_link(ax, F_IFP + np.array([0, 10]), R)   # L8
-draw_link(ax, R, F_IFD + np.array([0, 10]))   # L10
-
-# --- Falanges ---
-draw_link(ax, F_start, F_IFP, lw=6, color=COLOR_PHAL)   # Fp
-draw_link(ax, F_IFP, F_IFD, lw=6, color=COLOR_PHAL)     # Fm
-draw_link(ax, F_IFD, F_TIP, lw=6, color=COLOR_PHAL)     # Fd
-
-# Contorno claro de falanges
-draw_link(ax, F_start, F_IFP, lw=7.5, color='#9E9E9E', zorder=5)
-draw_link(ax, F_start, F_IFP, lw=6, color='#EEEEEE', zorder=5)
-draw_link(ax, F_start, F_IFP, lw=4, color=COLOR_PHAL, zorder=5)
-
-draw_link(ax, F_IFP, F_IFD, lw=7.5, color='#9E9E9E', zorder=5)
-draw_link(ax, F_IFP, F_IFD, lw=6, color='#EEEEEE', zorder=5)
-draw_link(ax, F_IFP, F_IFD, lw=4, color=COLOR_PHAL, zorder=5)
-
-draw_link(ax, F_IFD, F_TIP, lw=7.5, color='#9E9E9E', zorder=5)
-draw_link(ax, F_IFD, F_TIP, lw=6, color='#EEEEEE', zorder=5)
-draw_link(ax, F_IFD, F_TIP, lw=4, color=COLOR_PHAL, zorder=5)
-
-# ============================================================================
-# ARTICULACIONES
-# ============================================================================
-
-# Pivotes fijos (con simbolo de tierra)
-draw_ground_symbol(ax, G1, size=10, angle=90)
-draw_ground_symbol(ax, G2, size=10, angle=90)
-
-# Articulaciones moviles
-for pt in [A, D, P, S_top, Q, R,
-           F_start, F_IFP, F_IFD,
-           F_IFP + np.array([0, 10]),
-           F_IFD + np.array([0, 10])]:
-    draw_joint(ax, pt, radius=2.5)
-
-# Pivotes fijos (circulos mas grandes)
-draw_joint(ax, G1, radius=3.5)
-draw_joint(ax, G2, radius=3.5)
-draw_joint(ax, S_base, radius=2.0)
-
-# ============================================================================
-# ETIQUETAS DE ESLABONES
-# ============================================================================
-
-def label_link(ax, p1, p2, text, offset=(0, 5), fontsize=10, color='black',
-               bold=True, bg=True):
-    """Coloca etiqueta en el punto medio de un eslabon."""
-    mid = (p1 + p2) / 2
-    weight = 'bold' if bold else 'normal'
-    bbox_props = dict(boxstyle='round,pad=0.15', fc='white', ec='none',
-                      alpha=0.85) if bg else None
-    ax.text(mid[0] + offset[0], mid[1] + offset[1], text,
-            fontsize=fontsize, color=color, ha='center', va='center',
-            fontweight=weight, bbox=bbox_props, zorder=15)
-
-
-# Eslabones del 5B#1
-label_link(ax, G1, A, f'L1 = {L1:.2f}', offset=(-18, 5), color=COLOR_A)
-label_link(ax, A, P, f'L2 = {L2:.2f}', offset=(0, 8), color=COLOR_A)
-label_link(ax, G2, P, f'L3 = {L3:.2f}', offset=(10, -5), color=COLOR_A)
-label_link(ax, G1, D, f'L4 = {L4:.2f}', offset=(0, -10), color=COLOR_A)
-
-# Eslabon del 4B#1
-label_link(ax, D, S_top, f'L5 = {L5:.2f}', offset=(-15, 0), color=COLOR_B)
-
-# Eslabones del 5B#2
-label_link(ax, P, Q, f'L6 = {L6:.2f}', offset=(10, 5), color=COLOR_C)
-label_link(ax, Q, F_IFP + np.array([0, 10]), f'L7 = {L7:.2f}',
-           offset=(10, 5), color=COLOR_C)
-
-# Eslabones del 4B#2
-label_link(ax, F_IFP + np.array([0, 10]), R, f'L8 = {L8:.2f}',
-           offset=(10, 3), color=COLOR_D)
-label_link(ax, R, F_IFD + np.array([0, 10]), f'L9(=c2)\n{L10:.2f}',
-           offset=(10, 0), color=COLOR_D)
-
-# ============================================================================
-# ETIQUETAS DE FALANGES
-# ============================================================================
-mid_fp = (F_start + F_IFP) / 2
-ax.text(mid_fp[0], mid_fp[1] - 12, f'Fp = {Fp:.0f} mm',
-        fontsize=11, color=COLOR_PHAL, ha='center', va='top', fontweight='bold')
-
-mid_fm = (F_IFP + F_IFD) / 2
-ax.text(mid_fm[0], mid_fm[1] - 12, f'Fm = {Fm:.0f} mm',
-        fontsize=11, color=COLOR_PHAL, ha='center', va='top', fontweight='bold')
-
-mid_fd = (F_IFD + F_TIP) / 2
-ax.text(mid_fd[0], mid_fd[1] - 12, f'Fd = {Fd:.0f} mm',
-        fontsize=11, color=COLOR_PHAL, ha='center', va='top', fontweight='bold')
-
-# ============================================================================
-# DISTANCIAS DE BANCADA
-# ============================================================================
-# B1 (entre G1 y G2)
-y_dim = -18
-ax.annotate('', xy=(G2[0], y_dim), xytext=(G1[0], y_dim),
-            arrowprops=dict(arrowstyle='<->', color='black', lw=1.5))
-ax.text((G1[0] + G2[0])/2, y_dim - 5,
-        f'B1 = {B1:.2f} mm\n(Bancada 1)', fontsize=9, ha='center', va='top',
-        fontweight='bold')
-
-# B2 = d (distancia entre pivote fijo y soporte)
-# Mostramos B2 como la distancia entre G1 y el punto de soporte base
-ax.annotate('', xy=(S_base[0], -45), xytext=(G1[0], -45),
-            arrowprops=dict(arrowstyle='<->', color='#555555', lw=1.2))
-ax.text((G1[0] + S_base[0])/2, -50,
-        f'B2 = d = {B2:.2f} mm\n(Bancada 2)', fontsize=8, ha='center',
-        va='top', color='#333333')
-
-# ============================================================================
-# PARAMETROS DE SOPORTE: hsp, dsp
-# ============================================================================
-# dsp: distancia horizontal sobre la falange
-ax.annotate('', xy=(S_base[0], F_start[1] - 5), xytext=(F_start[0], F_start[1] - 5),
-            arrowprops=dict(arrowstyle='<->', color='#795548', lw=1.0))
-ax.text((F_start[0] + S_base[0])/2, F_start[1] - 10,
-        f'dsp = {dsp:.2f} mm', fontsize=8, ha='center', va='top',
-        color='#795548', fontstyle='italic')
-
-# hsp: altura del poste
-ax.annotate('', xy=(S_base[0] - 5, S_top[1]), xytext=(S_base[0] - 5, S_base[1]),
-            arrowprops=dict(arrowstyle='<->', color='#795548', lw=1.0))
-ax.text(S_base[0] - 12, (S_base[1] + S_top[1])/2,
-        f'hsp\n{hsp:.2f}', fontsize=8, ha='right', va='center',
-        color='#795548', fontstyle='italic')
-
-# ============================================================================
-# ANGULOS INICIALES
-# ============================================================================
-# theta_1 inicial
-draw_angle_arc(ax, G1, 18, 0, th1_i, color=COLOR_A, lw=1.5,
-               label=r'$\theta_{1,ini}$', label_offset=8)
-
-# theta_4 inicial (engranaje)
-draw_angle_arc(ax, G1, 30, 0, th4_i, color='#555555', lw=1.0,
-               label=r'$\theta_{4,ini}$', label_offset=8)
-
-# theta_aux_fm
-mid_fm_link = (F_IFP + F_IFD) / 2
-ax.text(F_IFP[0] + 15, F_IFP[1] + 25,
-        f'$\\theta_{{aux\\_fm}}$ = {theta_aux_fm_deg:.2f}$^\\circ$',
-        fontsize=9, color='#1565C0', ha='left', va='center',
-        bbox=dict(boxstyle='round,pad=0.2', fc='#E3F2FD', ec='#1565C0', lw=0.8))
+# ---- ANOTACION: c2 + Fm = cuerpo rigido triangular (THETAauxfm) ----
+_d_c2 = P['P3'] - P['IFP']
+_d_fm = P['IFD'] - P['IFP']
+dir_c2_draw = np.rad2deg(np.arctan2(_d_c2[1], _d_c2[0]))
+dir_fm_draw = np.rad2deg(np.arctan2(_d_fm[1], _d_fm[0]))
+# Dibujar arco entre c2 y Fm
+if dir_fm_draw > dir_c2_draw:
+    draw_angle_arc(ax, P['IFP'], dir_c2_draw, dir_fm_draw, radius=10, color=ORG)
+else:
+    draw_angle_arc(ax, P['IFP'], dir_fm_draw, dir_c2_draw, radius=10, color=ORG)
+mid_aux = np.deg2rad((dir_c2_draw + dir_fm_draw) / 2.0)
+label_aux_pt = P['IFP'] + 14*np.array([np.cos(mid_aux), np.sin(mid_aux)])
+ax.text(label_aux_pt[0], label_aux_pt[1],
+        'THETAauxfm\n= %.2f deg\n(c2+Fm = 1 cuerpo)' % THETAauxfm,
+        fontsize=6.5, ha='center', va='center', color=ORG,
+        bbox=dict(boxstyle='round,pad=0.15', fc='white', ec=ORG, lw=0.5))
 
 # ============================================================================
 # LEVA (CAM) EN ARTICULACION IFD
 # ============================================================================
-# Dibujar perfil de leva esquematico en la articulacion IFD
-cam_center = F_IFD
-cam_r_base = 6.0  # Radio base visual
-theta_cam = np.linspace(0, 2*np.pi, 100)
-
-# Perfil variable (exagerado para visualizacion)
-r_profile = cam_r_base + 2.5 * np.sin(theta_cam) + 1.0 * np.cos(2*theta_cam)
-r_profile = np.maximum(r_profile, cam_r_base * 0.6)
-
-cam_x = cam_center[0] + r_profile * np.cos(theta_cam)
-cam_y = cam_center[1] + r_profile * np.sin(theta_cam)
-
-# Relleno de la leva
-ax.fill(cam_x, cam_y, color=COLOR_CAM, alpha=0.2, zorder=6)
-ax.plot(cam_x, cam_y, '-', color=COLOR_CAM, lw=2.0, zorder=7)
-
-# Centro de la leva
-ax.plot(cam_center[0], cam_center[1], '+', color=COLOR_CAM, markersize=8,
+cam_r_base = 4.0
+theta_cam = np.linspace(0, 2*np.pi, 80)
+r_cam = cam_r_base + 1.5*np.sin(theta_cam) + 0.8*np.cos(2*theta_cam)
+r_cam = np.maximum(r_cam, cam_r_base * 0.5)
+cam_x = P['IFD'][0] + r_cam * np.cos(theta_cam)
+cam_y = P['IFD'][1] + r_cam * np.sin(theta_cam)
+ax.fill(cam_x, cam_y, color=CAM_COLOR, alpha=0.15, zorder=6)
+ax.plot(cam_x, cam_y, '-', color=CAM_COLOR, lw=2.0, zorder=7)
+ax.plot(P['IFD'][0], P['IFD'][1], '+', color=CAM_COLOR, markersize=8,
         markeredgewidth=2, zorder=13)
 
 # Etiqueta de la leva
 ax.annotate('LEVA (CAM)\nen IFD',
-            xy=cam_center, xytext=cam_center + np.array([25, 18]),
-            fontsize=10, color=COLOR_CAM, ha='left', va='center',
+            xy=P['IFD'], xytext=(P['IFD'][0] + 15, P['IFD'][1] + 12),
+            fontsize=9, color=CAM_COLOR, ha='left', va='center',
             fontweight='bold',
-            arrowprops=dict(arrowstyle='->', color=COLOR_CAM, lw=1.5),
-            bbox=dict(boxstyle='round,pad=0.3', fc='#F3E5F5', ec=COLOR_CAM, lw=1))
+            arrowprops=dict(arrowstyle='->', color=CAM_COLOR, lw=1.5),
+            bbox=dict(boxstyle='round,pad=0.2', fc='#F3E5F5', ec=CAM_COLOR, lw=0.8))
 
 # Formula del polinomio
 poly_text = (
-    f'$\\theta_{{aux\\_fd}}$ = $c_0$ + $c_1 \\cdot \\Delta_{{pip}}$'
-    f' + $c_2 \\cdot \\Delta_{{pip}}^2$\n'
-    f'$c_0$ = {c0_deg:.2f}$^\\circ$,  $c_1$ = {c1_coeff:.4f},  '
-    f'$c_2$ = {c2_coeff:.5f}'
+    r'$\theta_{aux\_fd} = c_0 + c_1 \cdot \Delta_{pip} + c_2 \cdot \Delta_{pip}^2$'
+    '\n'
+    r'$c_0 = %.2f^\circ$,  $c_1 = %.4f$,  $c_2 = %.5f$' % (coeff_fd_0_deg, coeff_fd_1, coeff_fd_2)
 )
-ax.text(cam_center[0] + 25, cam_center[1] - 12, poly_text,
-        fontsize=8, color=COLOR_CAM, ha='left', va='top',
-        bbox=dict(boxstyle='round,pad=0.3', fc='white', ec=COLOR_CAM,
-                  lw=0.8, alpha=0.95))
+ax.text(P['IFD'][0] + 15, P['IFD'][1] - 3, poly_text,
+        fontsize=7.5, color=CAM_COLOR, ha='left', va='top',
+        bbox=dict(boxstyle='round,pad=0.2', fc='white', ec=CAM_COLOR, lw=0.6))
 
-# ============================================================================
-# ENGRANAJE (GEAR) - Simbolo en pivote G1
-# ============================================================================
-gear_r = 8
-theta_gear = np.linspace(0, 2*np.pi, 100)
-gear_x = G1[0] + gear_r * np.cos(theta_gear)
-gear_y = G1[1] + gear_r * np.sin(theta_gear)
-ax.plot(gear_x, gear_y, '-', color='#555555', lw=1.5, zorder=4)
-# Dientes esquematicos
-for i in range(8):
-    th = i * np.pi / 4
-    ax.plot([G1[0] + gear_r * np.cos(th), G1[0] + (gear_r + 3) * np.cos(th)],
-            [G1[1] + gear_r * np.sin(th), G1[1] + (gear_r + 3) * np.sin(th)],
-            '-', color='#555555', lw=1.5, zorder=4)
+# ---- ANOTACIONES DE SOPORTE ----
+ax.annotate('hsp = %.2f mm\ndsp = %.2f mm' % (hsp, dsp),
+            xy=P['S1'], xytext=(P['S1'][0] - 12, P['S1'][1] + 8),
+            fontsize=7, color=GRY, ha='center',
+            arrowprops=dict(arrowstyle='->', color=GRY, lw=0.8),
+            bbox=dict(boxstyle='round,pad=0.2', fc='white', ec=GRY, lw=0.6))
 
-ax.text(G1[0], G1[1] + gear_r + 8,
-        f'Engranaje\n{gear_ratio:.2f}:1', fontsize=8, ha='center', va='bottom',
-        fontweight='bold', color='#333333',
-        bbox=dict(boxstyle='round,pad=0.2', fc='#F5F5F5', ec='#999999', lw=0.8))
+# ---- ARTICULACIONES ----
+joints_main = {
+    'A': ('A', -3, 4),
+    'B': ('B', 2, 4),
+    'MCF': ('MCF', -3, -4),
+    'M4': ('M4', 2, 2.5),
+    'J2': ('J2', 2, -3),
+    'P': ('P', 2, 2.5),
+    'S1': ('S1', -3, 3),
+    'S2': ('S2', 2, 3),
+    'P2': ('P2', 2, 2.5),
+    'P3': ('P3', 2, 2.5),
+    'IFP': ('IFP', 2, -4),
+    'IFD': ('IFD', 2, -4),
+    'TIP': ('TIP', 2, -3),
+}
+for key, (lbl, dx, dy) in joints_main.items():
+    draw_joint(ax, P[key], radius=1.6)
+    label_point(ax, P[key], lbl, dx=dx, dy=dy, fontsize=7, bold=True)
 
-# Motor
-ax.text(G1[0] - 15, G1[1] + gear_r + 8, 'MOTOR', fontsize=8, ha='center',
-        va='bottom', fontweight='bold', color='#333333',
-        bbox=dict(boxstyle='round,pad=0.2', fc='#FFECB3', ec='#F57F17', lw=1.0))
-ax.annotate('', xy=(G1[0] - 3, G1[1] + gear_r),
-            xytext=(G1[0] - 15, G1[1] + gear_r + 5),
-            arrowprops=dict(arrowstyle='->', color='#333333', lw=1.2))
+# ---- ANGULO theta1_inicial (arco desde el eje X en pivot A) ----
+th1_ref_deg = np.rad2deg(np.deg2rad(THETA2_REF) / reng + Theta_offset_rad) if THETA2_REF > 0 else -79.07
+if th1_ref_deg < 0:
+    # Dibujar arco de 0 a th1_ref (negativo, sentido horario)
+    draw_angle_arc(ax, P['A'], th1_ref_deg, 0, radius=12, color=LGR,
+                   label='theta1_ini\n=%.1f deg' % th1_ref_deg, fontsize=6)
+else:
+    draw_angle_arc(ax, P['A'], 0, th1_ref_deg, radius=12, color=LGR,
+                   label='theta1_ini\n=%.1f deg' % th1_ref_deg, fontsize=6)
 
-# ============================================================================
-# ETIQUETAS DE ARTICULACIONES
-# ============================================================================
-ax.text(G1[0], G1[1] - 25, 'O$_1$ (Pivote fijo 1)', fontsize=9, ha='center',
-        va='top', fontweight='bold')
-ax.text(G2[0], G2[1] - 25, 'O$_2$ (Pivote fijo 2)', fontsize=9, ha='center',
-        va='top', fontweight='bold')
-ax.text(A[0] + 5, A[1] + 5, 'A', fontsize=10, ha='left', va='bottom',
-        fontweight='bold', color=COLOR_A)
-ax.text(D[0] + 5, D[1] - 5, 'D', fontsize=10, ha='left', va='top',
-        fontweight='bold')
-ax.text(P[0] + 5, P[1] + 3, 'P', fontsize=10, ha='left', va='bottom',
-        fontweight='bold', color=COLOR_A)
-ax.text(Q[0] + 5, Q[1] + 3, 'Q', fontsize=9, ha='left', va='bottom',
-        fontweight='bold', color=COLOR_C)
-ax.text(R[0] + 5, R[1] + 3, 'R', fontsize=9, ha='left', va='bottom',
-        fontweight='bold', color=COLOR_D)
-ax.text(S_top[0] + 5, S_top[1] + 3, 'S', fontsize=9, ha='left', va='bottom',
-        fontweight='bold', color=COLOR_B)
-
-# Articulaciones del dedo
-ax.text(F_start[0] - 3, F_start[1] - 8, 'MCF', fontsize=9, ha='center',
-        va='top', fontweight='bold', color=COLOR_PHAL)
-ax.text(F_IFP[0], F_IFP[1] - 8, 'IFP\n(PIP)', fontsize=9, ha='center',
-        va='top', fontweight='bold', color=COLOR_PHAL)
-ax.text(F_IFD[0], F_IFD[1] - 8, 'IFD\n(DIP)', fontsize=9, ha='center',
-        va='top', fontweight='bold', color=COLOR_PHAL)
-ax.text(F_TIP[0] + 5, F_TIP[1], 'Punta', fontsize=9, ha='left',
-        va='center', fontweight='bold', color=COLOR_PHAL)
-
-# ============================================================================
-# LEYENDA DE SUB-MECANISMOS
-# ============================================================================
-legend_x = -35
-legend_y = 110
-dy_legend = 16
-
-ax.text(legend_x, legend_y + dy_legend, 'SUB-MECANISMOS:', fontsize=11,
-        fontweight='bold', va='center')
-
-labels_legend = [
-    (COLOR_A, 'A: 5B#1 (L1, L2, L3, L4)'),
-    (COLOR_B, 'B: 4B#1 (L5)'),
-    (COLOR_C, 'C: 5B#2 (L6, L7)'),
-    (COLOR_D, 'D: 4B#2 (L8, L9=L10)'),
+# ---- LEYENDA ----
+legend_elements = [
+    Line2D([0], [0], color=DRK, lw=6, label='Cuerpos rigidos (falanges)'),
+    Line2D([0], [0], color=BLK, lw=3.5, label='Marco fijo (bancada)'),
+    Line2D([0], [0], color=BLK, lw=2.0, label='Eslabones de mecanismos'),
+    Line2D([0], [0], color=BLK, lw=2.0, ls='--', label='Distancias virtuales'),
+    Line2D([0], [0], color=ORG, lw=2.0, label='c2+Fm = cuerpo rigido (THETAauxfm)'),
+    Line2D([0], [0], color=CAM_COLOR, lw=2.5, label='LEVA/CAM (polinomio DIP)'),
+    Line2D([0], [0], color='white', marker='o', markeredgecolor=BLK,
+           markerfacecolor='white', markersize=8, lw=0, label='Articulacion de revolucion'),
 ]
-for i, (color, text) in enumerate(labels_legend):
-    y = legend_y - i * dy_legend
-    ax.add_patch(FancyBboxPatch((legend_x, y - 5), 12, 10,
-                                boxstyle='round,pad=2',
-                                facecolor=color, edgecolor='none',
-                                alpha=0.4, zorder=1))
-    ax.text(legend_x + 16, y, text, fontsize=9, va='center',
-            fontweight='bold', color=color)
+ax.legend(handles=legend_elements, loc='upper left', fontsize=8.5,
+          framealpha=0.95, edgecolor=BLK)
 
-# ============================================================================
-# CUADRO DE TOPOLOGIA
-# ============================================================================
-topo_box_x = 100
-topo_box_y = 105
+# ---- CUADRO DE TOPOLOGIA ----
 topo_text = (
     "TOPOLOGIA:\n"
-    "Motor $\\rightarrow$ Engranaje (2.93:1)\n"
-    "  $\\rightarrow$ 5B#1 + 4B#1 $\\rightarrow$ Fp\n"
-    "  $\\rightarrow$ 5B#2 + 4B#2 $\\rightarrow$ Fm\n"
-    "  $\\rightarrow$ CAM (polinomio) $\\rightarrow$ Fd"
+    "Motor -> Engranaje (%.2f:1)\n"
+    "  -> 5B#1 + 4B#1 -> Fp\n"
+    "  -> 5B#2 + 4B#2 -> Fm\n"
+    "  -> LEVA/CAM (polinomio) -> Fd" % reng
 )
-ax.text(topo_box_x, topo_box_y, topo_text, fontsize=9, va='top', ha='left',
-        fontfamily='monospace',
-        bbox=dict(boxstyle='round,pad=0.4', fc='#FAFAFA', ec='#333333',
-                  lw=1.2, alpha=0.95))
+ax.text(0.99, 0.55, topo_text, transform=ax.transAxes,
+        fontsize=8.5, va='top', ha='right', color=BLK,
+        bbox=dict(boxstyle='round,pad=0.4', fc='#f8f8f8', ec=BLK, lw=1.0),
+        fontfamily='monospace', zorder=10)
 
-# ============================================================================
-# CUADRO DE PARAMETROS
-# ============================================================================
+# ---- CUADRO DE PARAMETROS ----
 param_text = (
-    "PARAMETROS OPTIMIZADOS\n"
-    "=======================\n"
-    f"B1 = {B1:.2f} mm    L5 = {L5:.2f} mm\n"
-    f"B2 = {B2:.2f} mm    L6 = {L6:.2f} mm\n"
-    f"L1 = {L1:.2f} mm    L7 = {L7:.2f} mm\n"
-    f"L2 = {L2:.2f} mm    L8 = {L8:.2f} mm\n"
-    f"L3 = {L3:.2f} mm    L10 = {L10:.2f} mm\n"
-    f"L4 = {L4:.2f} mm\n"
-    f"hsp = {hsp:.2f} mm   dsp = {dsp:.2f} mm\n"
-    f"Fp = {Fp:.0f} mm  Fm = {Fm:.0f} mm  Fd = {Fd:.0f} mm\n"
-    f"Gear ratio = {gear_ratio:.2f}:1\n"
-    f"Theta_aux_fm = {theta_aux_fm_deg:.2f} deg"
+    'PARAMETROS OPTIMIZADOS (mm, deg)\n'
+    '--------------------------------\n'
+    'Bancada1 = %.2f   Bancada2 = %.2f\n'
+    'Link1 = %.2f  Link2 = %.2f\n'
+    'Link3 = %.2f  Link4 = %.2f\n'
+    'Link5 = %.2f  Link6 = %.2f\n'
+    'Link7 = %.2f  Link8 = %.2f\n'
+    'Link10(c2) = %.2f\n'
+    'hsp = %.2f  dsp = %.2f\n'
+    'fp = %g  fm = %g  fd = %g\n'
+    'THETAauxfm = %.2f deg\n'
+    'Gear ratio = %.2f:1\n'
+    'Theta_offset = %.2f deg\n'
+    '-- Leva (CAM) --\n'
+    'c0 = %.2f deg\n'
+    'c1 = %.4f   c2 = %.5f' %
+    (Bancada1, Bancada2, Link1, Link2, Link3, Link4, Link5, Link6,
+     Link7, Link8, Link10, hsp, dsp, fp, fm, fd,
+     THETAauxfm, reng, np.rad2deg(Theta_offset_rad),
+     coeff_fd_0_deg, coeff_fd_1, coeff_fd_2)
 )
-ax.text(0.98, 0.02, param_text, transform=ax.transAxes, fontsize=8,
-        va='bottom', ha='right', fontfamily='monospace',
-        bbox=dict(boxstyle='round,pad=0.4', fc='white', ec='#333333',
-                  lw=1.0, alpha=0.95), zorder=15)
+ax.text(0.01, 0.98, param_text, transform=ax.transAxes,
+        fontsize=7.5, va='top', ha='left', color=BLK,
+        bbox=dict(boxstyle='round,pad=0.4', fc='#f8f8ff', ec=BLK, lw=1.0),
+        fontfamily='monospace', zorder=10)
 
-# ============================================================================
-# CONEXIONES MECANISMO-FALANGE (lineas auxiliares punteadas)
-# ============================================================================
-# Conexion del soporte (S_top) a la falange proximal (S_base)
-draw_link(ax, S_top, S_base, lw=2.0, color='#795548', linestyle='--')
-
-# Conexion P -> Q -> zona de IFP (el mecanismo baja a la falange)
-# Linea punteada mostrando que Q conecta a la articulacion sobre la falange
-draw_link(ax, F_IFP + np.array([0, 10]), F_IFP, lw=1.5, color='#999999',
-          linestyle=':')
-
-# Conexion del 4B#2 a la falange medial
-draw_link(ax, F_IFD + np.array([0, 10]), F_IFD, lw=1.5, color='#999999',
-          linestyle=':')
-
-# ============================================================================
-# TITULO
-# ============================================================================
-ax.set_title(
-    'DIAGRAMA ESQUEMATICO DE ESLABONES\n'
-    'Exoesqueleto de Dedo - Acoplamiento DIP Variable con Leva',
-    fontsize=14, fontweight='bold', pad=20)
-
-# ============================================================================
-# CONFIGURACION FINAL
-# ============================================================================
+ax.set_aspect('equal')
+ax.grid(True, ls=':', alpha=0.4, color='#999999')
+title_txt = ('Diagrama de Eslabones - Exoesqueleto de Dedo Indice\n'
+             'Parametros optimizados (19 params) | Leva DIP variable (polinomio)\n'
+             'Posicion de referencia: THETA2 = %.1f deg (cotas en mm)' % THETA2_REF)
+ax.set_title(title_txt, fontsize=12, fontweight='bold', color=BLK)
 ax.set_xlabel('X (mm)', fontsize=10)
 ax.set_ylabel('Y (mm)', fontsize=10)
-ax.grid(False)
-
-# Limites
-all_pts = [G1, G2, A, D, P, Q, R, S_base, S_top,
-           F_start, F_IFP, F_IFD, F_TIP]
-all_x = [p[0] for p in all_pts]
-all_y = [p[1] for p in all_pts]
-margin = 50
-ax.set_xlim(min(all_x) - margin, max(all_x) + margin + 60)
-ax.set_ylim(min(all_y) - margin, max(all_y) + margin + 30)
-
-# Remover ejes para aspecto mas limpio (estilo tesis)
-ax.spines['top'].set_visible(False)
-ax.spines['right'].set_visible(False)
-ax.spines['bottom'].set_linewidth(0.5)
-ax.spines['left'].set_linewidth(0.5)
-ax.tick_params(labelsize=8)
 
 plt.tight_layout()
-plt.savefig('diagrams/diagrama_eslabones_formal.png', dpi=200,
-            bbox_inches='tight', facecolor='white', edgecolor='none')
+plt.savefig('diagrams/diagrama_eslabones_formal.png', dpi=180, bbox_inches='tight',
+            facecolor='white', edgecolor='none')
 plt.close()
-print(">> diagrama_eslabones_formal.png generado exitosamente")
+
+# ===================== VERIFICACION DE LONGITUDES =====================
+def dist_pts(a_, b_):
+    return np.linalg.norm(P[a_] - P[b_])
+
+checks = [
+    ("|A-M4| = Link4",      dist_pts('A', 'M4'),    Link4),
+    ("|M4-P| = Link3",      dist_pts('M4', 'P'),    Link3),
+    ("|B-J2| = Link1",      dist_pts('B', 'J2'),    Link1),
+    ("|J2-P| = Link2",      dist_pts('J2', 'P'),    Link2),
+    ("|M4-S1| = Link5",     dist_pts('M4', 'S1'),   Link5),
+    ("|MCF-S1| = c",        dist_pts('MCF', 'S1'),  c_val),
+    ("|S1-S2| = fp-2dsp",   dist_pts('S1', 'S2'),   fp - 2*dsp),
+    ("|S2-P2| = Link7",     dist_pts('S2', 'P2'),   Link7),
+    ("|P-P2| = Link6",      dist_pts('P', 'P2'),    Link6),
+    ("|P2-P3| = Link8",     dist_pts('P2', 'P3'),   Link8),
+    ("|IFP-P3| = L10(c2)",  dist_pts('IFP', 'P3'),  Link10),
+    ("|MCF-IFP| = fp",      dist_pts('MCF', 'IFP'), fp),
+    ("|IFP-IFD| = fm",      dist_pts('IFP', 'IFD'), fm),
+    ("|IFD-TIP| = fd",      dist_pts('IFD', 'TIP'), fd),
+]
+print("\n=== VERIFICACION DE LONGITUDES (mm) ===")
+all_ok = True
+for name, val, exp in checks:
+    ok = abs(val - exp) < 0.5
+    all_ok = all_ok and ok
+    print(f"  [{'OK' if ok else 'XX'}] {name:30s}  calc={val:8.3f}  esperado={exp:8.3f}")
+print(f"\n{'TODAS CORRECTAS' if all_ok else 'NOTA: Posiciones esquematicas (no cinematicas exactas)'}")
+
+print(f"\nDiagrama guardado: diagrams/diagrama_eslabones_formal.png")
