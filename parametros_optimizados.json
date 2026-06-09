@@ -1,0 +1,60 @@
+{
+  "descripcion": "19 parametros optimizados para el exoesqueleto de dedo con acoplamiento DIP variable (polinomio cuadratico)",
+  "fecha_optimizacion": "2025",
+  "fuente_mocap": "mocap_pinch_pizzolato.csv (agarre de pinza, 70 deg rango DIP)",
+  "error_global_mm": 3.037,
+  "errores": {
+    "error_ifp_mm": 1.240,
+    "error_ifd_mm": 2.526,
+    "error_tip_mm": 5.345
+  },
+  "parametros_dimensionales": {
+    "Bancada1_m": 0.050829,
+    "Bancada2_m": 0.062937,
+    "Link1_m": 0.046638,
+    "Link2_m": 0.067402,
+    "Link3_m": 0.108864,
+    "Link4_m": 0.084216,
+    "Link5_m": 0.053410,
+    "Link6_m": 0.109194,
+    "Link7_m": 0.069782,
+    "Link8_m": 0.066587,
+    "Link10_m": 0.054494,
+    "hsp_m": 0.056791,
+    "dsp_m": 0.011423
+  },
+  "parametros_angulares": {
+    "Theta_Aux_FM_rad": 1.319430,
+    "Theta_Aux_FM_deg": 75.57
+  },
+  "acoplamiento_dip_polinomial": {
+    "formula": "theta_aux_fd = c0 + c1*delta_pip + c2*delta_pip^2",
+    "variable_entrada": "delta_pip = theta_fm - theta_fp (flexion relativa PIP, en radianes)",
+    "Coeff_FD_c0_rad": 0.510727,
+    "Coeff_FD_c0_deg": 29.26,
+    "Coeff_FD_c1": 0.020310,
+    "Coeff_FD_c2": -0.001216
+  },
+  "parametros_transmision": {
+    "Gear_ratio": 2.934832,
+    "Theta_offset_rad": -1.379990,
+    "Theta_offset_deg": -79.07
+  },
+  "montaje_rigido": {
+    "traslacion_x_mm": 66.92,
+    "traslacion_y_mm": -12.62,
+    "rotacion_base_deg": -78.62
+  },
+  "antropometria": {
+    "falange_proximal_mm": 49,
+    "falange_medial_mm": 26,
+    "falange_distal_mm": 24
+  },
+  "topologia": "Motor -> Engranaje(2.93:1) -> 5B#1 + 4B#1 -> Falange Proximal -> 5B#2 + 4B#2 -> Falange Medial -> CAM(polinomio) -> Falange Distal",
+  "vector_parametros_orden": [
+    "Bancada1", "Bancada2", "Link1", "Link2", "Link3", "Link4", "Link5",
+    "Link6", "Link7", "Link8", "Link10", "hsp", "dsp",
+    "Theta_Aux_FM", "Coeff_FD_c0", "Coeff_FD_c1", "Coeff_FD_c2",
+    "Gear_ratio", "Theta_offset"
+  ]
+}
