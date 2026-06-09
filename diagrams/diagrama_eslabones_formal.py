@@ -7,21 +7,18 @@ VERSION con parametros optimizados + LEVA (CAM):
   - Se elimina el 4B#3 (Lpc, Lac, Lpd) -> reemplazado por LEVA en IFD
   - theta_aux_fd = c0 + c1*delta_pip + c2*delta_pip^2
 
-El diagrama reproduce las posiciones CINEMATICAS usando la misma
-resolucion del modelo en un angulo de referencia donde el mecanismo
-es geometricamente valido (th2 ~ 10 deg).
-
 Estilo de dibujo (identico al original):
-  - Lineas negras / gris oscuro para todos los eslabones.
-  - Espesor grueso = cuerpos rigidos (falanges, marco).
-  - Espesor medio = eslabones de los mecanismos.
-  - Lineas a trazos = distancias virtuales / bancadas flotantes (d2).
-  - Circulos blancos vacios = articulaciones de revolucion.
-  - Triangulos achurados = apoyos fijos (ground).
-  - Arcos con flechas = angulos.
-  - Etiquetas con nombre de parametro y valor numerico.
-  - Mecanismos distribuidos sobre el dedo (dorsal=arriba).
-  - Las falanges forman la linea inferior (palmar=abajo).
+  - Fondo blanco limpio
+  - Lineas negras gruesas para los eslabones (links)
+  - Circulos blancos con borde negro para articulaciones (joints)
+  - Triangulos con achurado para apoyos fijos (ground)
+  - Arcos con flechas para angulos
+  - Etiquetas simples: nombre = valor
+  - Falanges como linea base inferior
+  - Mecanismos distribuidos por encima (dorsal)
+  - SIN cuadros de parametros, SIN leyendas grandes, SIN cuadros de topologia
+  - Estilo MINIMALISTA y LIMPIO (paper/reporte academico)
+  - La UNICA diferencia vs el diagrama original: simbolo de LEVA (CAM) en IFD
 
 Salida: diagrams/diagrama_eslabones_formal.png
 """
@@ -54,10 +51,8 @@ c_val = np.sqrt(hsp**2 + dsp**2)      # ~57.93 mm
 d2_val = c_val                          # bancada del 5B#2
 
 # ===================== CINEMATICA (en mm) =====================
-# Usamos las mismas ecuaciones que el modelo pero en mm
-# Buscamos un angulo de referencia donde TODA la cadena resuelve
+FP = fp; FM = fm; FD = fd
 
-FP = fp; FM = fm; FD = fd  # en mm aqui
 
 def sol_5_barras(r1, r2, r3, r4, r5, theta1, theta2):
     den = r4*np.cos(theta2) - r1*np.cos(theta1) + 2*r3
@@ -198,38 +193,27 @@ for th2_test in np.arange(8, 20, 0.5):
 if pts is None:
     print("ADVERTENCIA: No se encontro angulo de referencia cinematico.")
     print("Generando diagrama con posiciones esquematicas aproximadas...")
-    # Generar posiciones esquematicas basadas en la topologia
     r3 = Bancada1 / 2.0
     pts = {}
     pts['A'] = np.array([-r3, 0.0])
     pts['B'] = np.array([r3, 0.0])
     pts['MCF'] = np.array([-r3, -Bancada2])
-    # L4 desde A, angulo 60 deg
     pts['M4'] = pts['A'] + Link4*np.array([np.cos(np.deg2rad(60)), np.sin(np.deg2rad(60))])
-    # L1 desde B, angulo 70 deg
     pts['J2'] = pts['B'] + Link1*np.array([np.cos(np.deg2rad(70)), np.sin(np.deg2rad(70))])
-    # P entre J2+L2 y M4+L3
     pts['P'] = (pts['J2'] + pts['M4']) / 2 + np.array([0, 60])
-    # S1 desde MCF
     pts['S1'] = pts['MCF'] + c_val*np.array([np.cos(np.deg2rad(30)), np.sin(np.deg2rad(30))])
-    # IFP desde MCF
     pts['IFP'] = pts['MCF'] + fp*np.array([np.cos(np.deg2rad(20)), np.sin(np.deg2rad(20))])
-    # S2
     pts['S2'] = pts['IFP'] + np.array([-5, 20])
-    # P2
     pts['P2'] = (pts['P'] + pts['S2']) / 2 + np.array([20, 10])
-    # P3
     pts['P3'] = pts['IFP'] + Link10*np.array([np.cos(np.deg2rad(80)), np.sin(np.deg2rad(80))])
-    # IFD
     pts['IFD'] = pts['IFP'] + fm*np.array([np.cos(np.deg2rad(50)), np.sin(np.deg2rad(50))])
-    # TIP
     pts['TIP'] = pts['IFD'] + fd*np.array([np.cos(np.deg2rad(60)), np.sin(np.deg2rad(60))])
     THETA2_REF = -1
 else:
     print(f"Posicion de referencia: THETA2 = {THETA2_REF:.1f} deg")
 
 
-# ===================== FUNCIONES DE DIBUJO (identicas al original) =====================
+# ===================== FUNCIONES DE DIBUJO =====================
 def draw_link(ax, p1, p2, lw=2.0, ls='-', color='k', zorder=3):
     ax.plot([p1[0], p2[0]], [p1[1], p2[1]], ls=ls, color=color,
             lw=lw, zorder=zorder, solid_capstyle='round')
@@ -287,7 +271,7 @@ def label_point(ax, pos, text, dx=2.0, dy=2.0, fontsize=7.5, color='k',
 
 
 # ===================== GENERAR DIAGRAMA =====================
-P = pts  # dict de posiciones
+P = pts
 
 fig, ax = plt.subplots(figsize=(20, 12))
 ax.set_facecolor('white')
@@ -312,17 +296,17 @@ label_link(ax, P['IFD'], P['TIP'], 'Fd = %g mm' % fd, offset=(0, -5), color=DRK,
 draw_link(ax, P['A'], P['B'], lw=3.5, color=BLK)
 draw_link(ax, P['A'], P['MCF'], lw=3.5, color=BLK)
 
-label_link(ax, P['A'], P['B'], 'B1 = 2r3 = %.2f mm' % Bancada1, offset=(0, 3), color=BLK, fontsize=8)
-label_link(ax, P['A'], P['MCF'], 'B2 = d = %.2f mm' % Bancada2, offset=(-6, 0), color=BLK, fontsize=8)
+label_link(ax, P['A'], P['B'], 'B1 = 2r3 = %g mm' % Bancada1, offset=(0, 3), color=BLK, fontsize=8)
+label_link(ax, P['A'], P['MCF'], 'B2 = d = %g mm' % Bancada2, offset=(-6, 0), color=BLK, fontsize=8)
 
 draw_ground(ax, P['A'], angle_deg=90, size=5.5)
 draw_ground(ax, P['B'], angle_deg=90, size=5.5)
 draw_ground(ax, P['MCF'], angle_deg=180, size=5.5)
 
-# Motor y engranaje
+# Motor y engranaje (simple annotation)
 ax.add_patch(Circle(P['B'], 5.0, fill=False, ec=BLK, lw=1.2, ls='--', zorder=2))
 ax.add_patch(Circle(P['A'], 2.5, fill=False, ec=BLK, lw=1.2, ls='--', zorder=2))
-ax.annotate('Motor\n(reng=%.2f)' % reng, (P['B'][0] + 7, P['B'][1] + 7),
+ax.annotate('Motor\n(reng=%g)' % reng, (P['B'][0] + 7, P['B'][1] + 7),
             fontsize=8, color=BLK, ha='left', va='bottom',
             bbox=dict(boxstyle='round,pad=0.2', fc='white', ec=BLK, lw=0.8))
 
@@ -332,16 +316,16 @@ draw_link(ax, P['M4'], P['P'], lw=2.0, color=BLK)
 draw_link(ax, P['B'], P['J2'], lw=2.0, color=BLK)
 draw_link(ax, P['J2'], P['P'], lw=2.0, color=BLK)
 
-label_link(ax, P['A'], P['M4'], 'L4 = %.2f' % Link4, offset=(-3, 2), fontsize=7.5)
-label_link(ax, P['M4'], P['P'], 'L3 = %.2f' % Link3, offset=(0, 2.5), fontsize=7.5)
-label_link(ax, P['B'], P['J2'], 'L1 = %.2f' % Link1, offset=(3, 1), fontsize=7.5)
-label_link(ax, P['J2'], P['P'], 'L2 = %.2f' % Link2, offset=(2, 2), fontsize=7.5)
+label_link(ax, P['A'], P['M4'], 'L4 = %g' % Link4, offset=(-3, 2), fontsize=7.5)
+label_link(ax, P['M4'], P['P'], 'L3 = %g' % Link3, offset=(0, 2.5), fontsize=7.5)
+label_link(ax, P['B'], P['J2'], 'L1 = %g' % Link1, offset=(3, 1), fontsize=7.5)
+label_link(ax, P['J2'], P['P'], 'L2 = %g' % Link2, offset=(2, 2), fontsize=7.5)
 
 # ---- 4B#1 (soporte falange proximal) ----
 draw_link(ax, P['M4'], P['S1'], lw=2.0, color=BLK)
 draw_link(ax, P['MCF'], P['S1'], lw=2.0, color=BLK)
 
-label_link(ax, P['M4'], P['S1'], 'L5 = %.2f' % Link5, offset=(2, 2), fontsize=7.5)
+label_link(ax, P['M4'], P['S1'], 'L5 = %g' % Link5, offset=(2, 2), fontsize=7.5)
 label_link(ax, P['MCF'], P['S1'], 'c = %.1f' % c_val, offset=(-3, -2), fontsize=7.5)
 
 draw_link(ax, P['S1'], P['S2'], lw=1.5, ls='--', color=GRY)
@@ -352,16 +336,16 @@ label_link(ax, P['S1'], P['S2'], 'fp-2dsp = %.1f' % (fp - 2*dsp),
 draw_link(ax, P['S2'], P['P2'], lw=2.0, color=BLK)
 draw_link(ax, P['P'], P['P2'], lw=2.0, color=BLK)
 
-label_link(ax, P['S2'], P['P2'], 'L7 = %.2f' % Link7, offset=(2, 2.5), fontsize=7.5)
-label_link(ax, P['P'], P['P2'], 'L6 = %.2f' % Link6, offset=(0, 3), fontsize=7.5)
+label_link(ax, P['S2'], P['P2'], 'L7 = %g' % Link7, offset=(2, 2.5), fontsize=7.5)
+label_link(ax, P['P'], P['P2'], 'L6 = %g' % Link6, offset=(0, 3), fontsize=7.5)
 
 # ---- 4B#2 (driver medial) ----
 draw_link(ax, P['P2'], P['P3'], lw=2.0, color=BLK)
-draw_link(ax, P['IFP'], P['P3'], lw=2.5, color=BLK)  # L10=c2 es SOLIDO (balancin)
+draw_link(ax, P['IFP'], P['P3'], lw=2.5, color=BLK)  # c2 es SOLIDO (balancin)
 draw_link(ax, P['IFP'], P['S2'], lw=1.5, ls='--', color=GRY)
 
-label_link(ax, P['P2'], P['P3'], 'L8 = %.2f' % Link8, offset=(2, 2.5), fontsize=7.5)
-label_link(ax, P['IFP'], P['P3'], 'c2 = %.2f\n(balancin)' % Link10, offset=(2, 2), fontsize=7.5)
+label_link(ax, P['P2'], P['P3'], 'L8 = %g' % Link8, offset=(2, 2.5), fontsize=7.5)
+label_link(ax, P['IFP'], P['P3'], 'c2 = %.2f (balancin)' % Link10, offset=(2, 2), fontsize=7.5)
 d2_actual = np.linalg.norm(P['IFP'] - P['S2'])
 label_link(ax, P['IFP'], P['S2'], 'd2 = %.1f (bancada)' % d2_actual,
            offset=(0, -2.5), fontsize=7, color=GRY)
@@ -371,7 +355,6 @@ _d_c2 = P['P3'] - P['IFP']
 _d_fm = P['IFD'] - P['IFP']
 dir_c2_draw = np.rad2deg(np.arctan2(_d_c2[1], _d_c2[0]))
 dir_fm_draw = np.rad2deg(np.arctan2(_d_fm[1], _d_fm[0]))
-# Dibujar arco entre c2 y Fm
 if dir_fm_draw > dir_c2_draw:
     draw_angle_arc(ax, P['IFP'], dir_c2_draw, dir_fm_draw, radius=10, color=ORG)
 else:
@@ -384,7 +367,7 @@ ax.text(label_aux_pt[0], label_aux_pt[1],
         bbox=dict(boxstyle='round,pad=0.15', fc='white', ec=ORG, lw=0.5))
 
 # ============================================================================
-# LEVA (CAM) EN ARTICULACION IFD
+# LEVA (CAM) EN ARTICULACION IFD - reemplaza al 4B#3 del diseno original
 # ============================================================================
 cam_r_base = 4.0
 theta_cam = np.linspace(0, 2*np.pi, 80)
@@ -397,26 +380,16 @@ ax.plot(cam_x, cam_y, '-', color=CAM_COLOR, lw=2.0, zorder=7)
 ax.plot(P['IFD'][0], P['IFD'][1], '+', color=CAM_COLOR, markersize=8,
         markeredgewidth=2, zorder=13)
 
-# Etiqueta de la leva
-ax.annotate('LEVA (CAM)\nen IFD',
-            xy=P['IFD'], xytext=(P['IFD'][0] + 15, P['IFD'][1] + 12),
-            fontsize=9, color=CAM_COLOR, ha='left', va='center',
+# Etiqueta de la leva (simple, sin cuadro grande)
+ax.annotate('LEVA (CAM)',
+            xy=P['IFD'], xytext=(P['IFD'][0] + 12, P['IFD'][1] + 10),
+            fontsize=8, color=CAM_COLOR, ha='left', va='center',
             fontweight='bold',
-            arrowprops=dict(arrowstyle='->', color=CAM_COLOR, lw=1.5),
-            bbox=dict(boxstyle='round,pad=0.2', fc='#F3E5F5', ec=CAM_COLOR, lw=0.8))
-
-# Formula del polinomio
-poly_text = (
-    r'$\theta_{aux\_fd} = c_0 + c_1 \cdot \Delta_{pip} + c_2 \cdot \Delta_{pip}^2$'
-    '\n'
-    r'$c_0 = %.2f^\circ$,  $c_1 = %.4f$,  $c_2 = %.5f$' % (coeff_fd_0_deg, coeff_fd_1, coeff_fd_2)
-)
-ax.text(P['IFD'][0] + 15, P['IFD'][1] - 3, poly_text,
-        fontsize=7.5, color=CAM_COLOR, ha='left', va='top',
-        bbox=dict(boxstyle='round,pad=0.2', fc='white', ec=CAM_COLOR, lw=0.6))
+            arrowprops=dict(arrowstyle='->', color=CAM_COLOR, lw=1.2),
+            bbox=dict(boxstyle='round,pad=0.15', fc='white', ec=CAM_COLOR, lw=0.6))
 
 # ---- ANOTACIONES DE SOPORTE ----
-ax.annotate('hsp = %.2f mm\ndsp = %.2f mm' % (hsp, dsp),
+ax.annotate('hsp = %g mm\ndsp = %g mm' % (hsp, dsp),
             xy=P['S1'], xytext=(P['S1'][0] - 12, P['S1'][1] + 8),
             fontsize=7, color=GRY, ha='center',
             arrowprops=dict(arrowstyle='->', color=GRY, lw=0.8),
@@ -442,79 +415,36 @@ for key, (lbl, dx, dy) in joints_main.items():
     draw_joint(ax, P[key], radius=1.6)
     label_point(ax, P[key], lbl, dx=dx, dy=dy, fontsize=7, bold=True)
 
-# ---- ANGULO theta1_inicial (arco desde el eje X en pivot A) ----
+# ---- ANGULO theta1_inicial ----
 th1_ref_deg = np.rad2deg(np.deg2rad(THETA2_REF) / reng + Theta_offset_rad) if THETA2_REF > 0 else -79.07
 if th1_ref_deg < 0:
-    # Dibujar arco de 0 a th1_ref (negativo, sentido horario)
     draw_angle_arc(ax, P['A'], th1_ref_deg, 0, radius=12, color=LGR,
                    label='theta1_ini\n=%.1f deg' % th1_ref_deg, fontsize=6)
 else:
     draw_angle_arc(ax, P['A'], 0, th1_ref_deg, radius=12, color=LGR,
                    label='theta1_ini\n=%.1f deg' % th1_ref_deg, fontsize=6)
 
-# ---- LEYENDA ----
+# ---- LEYENDA (minimal, small) ----
 legend_elements = [
-    Line2D([0], [0], color=DRK, lw=6, label='Cuerpos rigidos (falanges)'),
-    Line2D([0], [0], color=BLK, lw=3.5, label='Marco fijo (bancada)'),
-    Line2D([0], [0], color=BLK, lw=2.0, label='Eslabones de mecanismos'),
-    Line2D([0], [0], color=BLK, lw=2.0, ls='--', label='Distancias virtuales'),
-    Line2D([0], [0], color=ORG, lw=2.0, label='c2+Fm = cuerpo rigido (THETAauxfm)'),
-    Line2D([0], [0], color=CAM_COLOR, lw=2.5, label='LEVA/CAM (polinomio DIP)'),
+    Line2D([0], [0], color=DRK, lw=6, label='Falanges'),
+    Line2D([0], [0], color=BLK, lw=3.5, label='Marco fijo'),
+    Line2D([0], [0], color=BLK, lw=2.0, label='Eslabones'),
+    Line2D([0], [0], color=BLK, lw=1.5, ls='--', label='Dist. virtuales'),
+    Line2D([0], [0], color=CAM_COLOR, lw=2.0, label='LEVA/CAM (DIP)'),
     Line2D([0], [0], color='white', marker='o', markeredgecolor=BLK,
-           markerfacecolor='white', markersize=8, lw=0, label='Articulacion de revolucion'),
+           markerfacecolor='white', markersize=7, lw=0, label='Articulacion'),
 ]
-ax.legend(handles=legend_elements, loc='upper left', fontsize=8.5,
-          framealpha=0.95, edgecolor=BLK)
-
-# ---- CUADRO DE TOPOLOGIA ----
-topo_text = (
-    "TOPOLOGIA:\n"
-    "Motor -> Engranaje (%.2f:1)\n"
-    "  -> 5B#1 + 4B#1 -> Fp\n"
-    "  -> 5B#2 + 4B#2 -> Fm\n"
-    "  -> LEVA/CAM (polinomio) -> Fd" % reng
-)
-ax.text(0.99, 0.55, topo_text, transform=ax.transAxes,
-        fontsize=8.5, va='top', ha='right', color=BLK,
-        bbox=dict(boxstyle='round,pad=0.4', fc='#f8f8f8', ec=BLK, lw=1.0),
-        fontfamily='monospace', zorder=10)
-
-# ---- CUADRO DE PARAMETROS ----
-param_text = (
-    'PARAMETROS OPTIMIZADOS (mm, deg)\n'
-    '--------------------------------\n'
-    'Bancada1 = %.2f   Bancada2 = %.2f\n'
-    'Link1 = %.2f  Link2 = %.2f\n'
-    'Link3 = %.2f  Link4 = %.2f\n'
-    'Link5 = %.2f  Link6 = %.2f\n'
-    'Link7 = %.2f  Link8 = %.2f\n'
-    'Link10(c2) = %.2f\n'
-    'hsp = %.2f  dsp = %.2f\n'
-    'fp = %g  fm = %g  fd = %g\n'
-    'THETAauxfm = %.2f deg\n'
-    'Gear ratio = %.2f:1\n'
-    'Theta_offset = %.2f deg\n'
-    '-- Leva (CAM) --\n'
-    'c0 = %.2f deg\n'
-    'c1 = %.4f   c2 = %.5f' %
-    (Bancada1, Bancada2, Link1, Link2, Link3, Link4, Link5, Link6,
-     Link7, Link8, Link10, hsp, dsp, fp, fm, fd,
-     THETAauxfm, reng, np.rad2deg(Theta_offset_rad),
-     coeff_fd_0_deg, coeff_fd_1, coeff_fd_2)
-)
-ax.text(0.01, 0.98, param_text, transform=ax.transAxes,
-        fontsize=7.5, va='top', ha='left', color=BLK,
-        bbox=dict(boxstyle='round,pad=0.4', fc='#f8f8ff', ec=BLK, lw=1.0),
-        fontfamily='monospace', zorder=10)
+ax.legend(handles=legend_elements, loc='upper left', fontsize=7.5,
+          framealpha=0.9, edgecolor='#aaaaaa', fancybox=True,
+          borderpad=0.4, handlelength=1.5)
 
 ax.set_aspect('equal')
-ax.grid(True, ls=':', alpha=0.4, color='#999999')
-title_txt = ('Diagrama de Eslabones - Exoesqueleto de Dedo Indice\n'
-             'Parametros optimizados (19 params) | Leva DIP variable (polinomio)\n'
-             'Posicion de referencia: THETA2 = %.1f deg (cotas en mm)' % THETA2_REF)
-ax.set_title(title_txt, fontsize=12, fontweight='bold', color=BLK)
-ax.set_xlabel('X (mm)', fontsize=10)
-ax.set_ylabel('Y (mm)', fontsize=10)
+ax.grid(True, ls=':', alpha=0.3, color='#cccccc')
+ax.set_title('Diagrama de Eslabones - Exoesqueleto de Dedo Indice\n'
+             'Posicion de referencia: THETA2 = %.1f deg (cotas en mm)' % THETA2_REF,
+             fontsize=11, fontweight='bold', color=BLK)
+ax.set_xlabel('X (mm)', fontsize=9)
+ax.set_ylabel('Y (mm)', fontsize=9)
 
 plt.tight_layout()
 plt.savefig('diagrams/diagrama_eslabones_formal.png', dpi=180, bbox_inches='tight',
